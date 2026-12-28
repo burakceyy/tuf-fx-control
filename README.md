@@ -51,7 +51,7 @@ flowchart LR
 
 ### 1️⃣ Get the source
 ```bat
-git clone https://github.com/<user>/fx-control.git
+git clone https://github.com/burakceyy/tuf-fx-control
 cd fx-control
 ```
 ### 2️⃣ Install the compiler (once)
@@ -135,7 +135,7 @@ flowchart LR
 
 ### 1️⃣ Kaynağı indirin
 ```bat
-git clone https://github.com/<user>/fx-control.git
+git clone https://github.com/burakceyy/tuf-fx-control
 cd fx-control
 ```
 ### 2️⃣ Derleyiciyi kurun (bir kez)
