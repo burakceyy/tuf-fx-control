@@ -62,7 +62,7 @@ Then open a **new** terminal so `gcc` is found.
 
 ### 3️⃣ Build
 ```bat
-derle.bat
+build.bat
 ```
 Or run the commands by hand:
 ```bat
@@ -146,7 +146,7 @@ winget install BrechtSanders.WinLibs.POSIX.UCRT
 
 ### 3️⃣ Derleyin
 ```bat
-derle.bat
+build.bat
 ```
 Ya da komutları elle çalıştırın:
 ```bat
