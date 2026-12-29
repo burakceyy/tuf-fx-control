@@ -6,7 +6,7 @@
 
 ### Lightweight laptop control center for the ASUS TUF FX506
 
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows) ![Language](https://img.shields.io/badge/Language-C%20%2F%20Win32-00599C?style=for-the-badge&logo=c) ![Device](https://img.shields.io/badge/Device-TUF%20FX506-e0be60?style=for-the-badge&logo=asus) ![License](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge) ![UI](https://img.shields.io/badge/UI-TR%20%7C%20EN-8a63d2?style=for-the-badge)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows) ![Language](https://img.shields.io/badge/Language-C%20%2F%20Win32-00599C?style=for-the-badge&logo=c) ![Device](https://img.shields.io/badge/Device-TUF%20FX506-e0be60?style=for-the-badge&logo=asus) ![License](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge) ![UI](https://img.shields.io/badge/UI-EN%20%7C%20TR-8a63d2?style=for-the-badge)
 
 <a href="#en">🇬🇧 English</a> • <a href="#tr">🇹🇷 Türkçe</a>
 
@@ -22,12 +22,14 @@
 
 | Area | What it does |
 |---|---|
-| 🌀 **Fans** | 7 modes, CPU/GPU curve editor, profiles, quick cooling, thermal protection, stall warning |
-| 📊 **Monitoring** | CPU/GPU clock, usage, temperature, fan RPM, RAM, storage, overlay, CSV log |
-| 🎛️ **Control** | Operating modes, AC/battery auto switch, charge limit, brightness, volume, shortcut keys, saved Wi-Fi networks |
-| 🌈 **Keyboard** | 10 effects: Static, Breathing, Color cycle, Strobe, Temperature, Rainbow, Fire, Police, CPU load, Battery |
-| 🖥️ **Display** | 9 color modes, refresh rate, dGPU Eco (supported devices only) |
-| 🎨 **Look** | 6 themes, animated UI, tray menu |
+| 🏠 **Home** | Live CPU/GPU clock, usage, temperature, memory clock, fan RPM, storage & RAM usage, 4 operating modes (`Windows`, `Silent`, `Performance`, `Turbo`), dGPU `Standard` / `Eco` switch (auto-hidden when unsupported) |
+| 🌀 **Fans** | 7 modes (`Auto`, `Off`, `Curve`, `Manual`, `Smart`, `Target °C`, `Max`), CPU/GPU curve editor, 3 custom profiles (`Game`, `Study`, `Movie`), presets (`0-RPM`, `Silent`, `Balanced`, `Turbo`), thermal protection, ramp speed, stall warning |
+| 🌈 **Lights** | 4 brightness levels, Awake/Sleep/Boot states, **13 effects** (`Static`, `Breathing`, `Color cycle`, `Strobe`, `Temperature`, `Rainbow`, `Fire`, `Police`, `CPU load`, `Battery`, `Audio` [Speaker/Mic with 6 modes], `Screen` [Ambilight + dominance brightness], `Cursor`), **Camera Gestures** (customizable Left/Right & Up/Down actions with 5s cooldown), live descriptions |
+| 🖥️ **Screen** | 9 visual color modes (`Default`, `Racing`, `Scenery`, `RTS/RPG`, `FPS`, `Cinema`, `Eyecare`, `Vivid`, `Night`) |
+| 🎛️ **Control** | Battery status & remaining time, AC/battery auto operating mode switch, screen brightness, volume & mute, quick shortcut keys, saved Wi-Fi networks & connect |
+| 📊 **System** | Fan automation (`Game`, `Night`, `Battery/AC`), CSV log, always-on-top overlay, idle light off, low battery alert, refresh rate toggle, 3-min quick cooling, live CPU/GPU temp graph |
+| ⚙️ **Settings** | Start in tray with Windows, English (default) / Turkish UI, 6 themes (`Dark`, `Light`, `Red`, `Ocean`, `Green`, `Purple`), battery charge limit (`60%` / `80%` / `100%`), **Device Selection** (Camera, Microphone, Speaker), reset to defaults |
+| 🧩 **Extra** | Always on top, auto refresh rate (`max Hz` on AC / `60Hz` on battery), `Fn-Lock`, `+5%` charge limit, light timeout (AC/battery), PCIe ASPM, Modern Standby network, lid-closed AC, sleep-to-hibernate, iGPU memory (`UMA`), stop ASUS services, **Key Bindings** (20 shortcuts, 34 actions + custom `.exe` app picker) |
 
 ## 📦 Requirements
 - ASUS TUF FX506 (targets FX506LH/LHB)
@@ -52,7 +54,7 @@ flowchart LR
 ### 1️⃣ Get the source
 ```bat
 git clone https://github.com/burakceyy/tuf-fx-control
-cd fx-control
+cd tuf-fx-control
 ```
 ### 2️⃣ Install the compiler (once)
 ```bat
@@ -67,7 +69,7 @@ build.bat
 Or run the commands by hand:
 ```bat
 windres app.rc -O coff -o app.res
-gcc fxcontrol.c app.res -o FXControl.exe -municode -mwindows -O2 -s -static -ldwmapi -lwinmm -lgdi32 -ladvapi32 -lshell32
+gcc fxcontrol.c app.res -o FXControl.exe -municode -mwindows -O2 -s -static -ldwmapi -lwinmm -lgdi32 -ladvapi32 -lshell32 -lole32
 ```
 
 ## ⌨️ Usage
@@ -106,12 +108,14 @@ gcc fxcontrol.c app.res -o FXControl.exe -municode -mwindows -O2 -s -static -ldw
 
 | Alan | Neler yapar |
 |---|---|
-| 🌀 **Fan** | 7 mod, CPU/GPU eğri editörü, profiller, hızlı soğutma, sıcaklık koruması, fan durma uyarısı |
-| 📊 **İzleme** | CPU/GPU sıklık, kullanım, sıcaklık, fan devri, RAM, depolama, ekran göstergesi, CSV kaydı |
-| 🎛️ **Kontrol** | Çalışma modları, fiş/pil otomatik geçişi, şarj sınırı, parlaklık, ses, kısayol tuşları, kayıtlı Wi-Fi ağları |
-| 🌈 **Klavye** | 10 efekt: Sabit, Nefes, Renk döngüsü, Yanıp sönme, Sıcaklık, Gökkuşağı, Alev, Polis, CPU yükü, Pil |
-| 🖥️ **Ekran** | 9 renk modu, yenileme hızı, dGPU Eco (yalnızca destekleyen cihazlar) |
-| 🎨 **Görünüm** | 6 tema, animasyonlu arayüz, tepsi menüsü |
+| 🏠 **Giriş** | Canlı CPU/GPU sıklık, kullanım, sıcaklık, bellek frekansı, fan RPM, depolama ve RAM kullanımı, 4 çalışma modu (`Windows`, `Sessiz`, `Performans`, `Turbo`), dGPU `Standart` / `Eco` geçişi (desteklenmiyorsa otomatik gizlenir) |
+| 🌀 **Fan** | 7 mod (`Otomatik`, `Kapalı`, `Eğri`, `Manuel`, `Akıllı`, `Hedef °C`, `Maksimum`), CPU/GPU eğri editörü, 3 özel profil (`Oyun`, `Ders`, `Film`), hazır ayarlar (`0-RPM`, `Sessiz`, `Dengeli`, `Turbo`), sıcaklık koruması, hız geçişi, fan durma uyarısı |
+| 🌈 **Işıklar** | 4 parlaklık seviyesi, Uyanış/Uyku/Açılış durumları, **13 efekt** (`Sabit`, `Nefes`, `Renk döngüsü`, `Yanıp sönme`, `Sıcaklık`, `Gökkuşağı`, `Alev`, `Polis`, `CPU yükü`, `Pil`, `Ses` [Hoparlör/Mikrofon ve 6 mod], `Ekran` [baskın renk + parlaklık], `İmleç`), **Kamera Hareketi** (5 sn sınırlı, özelleştirilebilir Sağa/Sola ve Yukarı/Aşağı eylemleri), canlı açıklamalar |
+| 🖥️ **Ekran Ayarları** | 9 görsel renk modu (`Default`, `Racing`, `Scenery`, `RTS/RPG`, `FPS`, `Cinema`, `Eyecare`, `Vivid`, `Night`) |
+| 🎛️ **Kontrol** | Pil durumu ve kalan süre, fiş/pil otomatik çalışma modu geçişi, ekran parlaklığı, ses ve sessize alma, hızlı kısayol tuşları, kayıtlı Wi-Fi ağları ve bağlanma |
+| 📊 **Sistem** | Fan otomasyonu (`Oyun`, `Gece`, `Fiş/Pil`), CSV kaydı, ekran göstergesi, boştayken ışık söndürme, düşük pil uyarısı, yenileme hızı geçişi, 3 dk hızlı soğutma, canlı CPU/GPU sıcaklık grafiği |
+| ⚙️ **Ayarlar** | Windows ile tepside başlatma, İngilizce (varsayılan) / Türkçe arayüz, 6 tema (`Koyu`, `Açık`, `Kırmızı`, `Okyanus`, `Yeşil`, `Mor`), pil şarj sınırı (`%60` / `%80` / `%100`), **Aygıt Seçimi** (Kamera, Mikrofon, Hoparlör), varsayılana sıfırlama |
+| 🧩 **Ek** | Her zaman üstte, otomatik Hz (fişte en yüksek / pilde `60Hz`), `Fn-Lock`, `+5` şarj sınırı, ışık kapanma süresi (fiş/pil), PCIe ASPM, Modern Standby ağı, kapak kapalıyken çalışma, uykudan hazırda beklemeye, iGPU belleği (`UMA`), ASUS hizmetlerini durdurma, **Tuş Atamaları** (20 kısayol, 34 eylem + özel `.exe` uygulama seçimi) |
 
 ## 📦 Gereksinimler
 - ASUS TUF FX506 (FX506LH/LHB hedeflenmiştir)
@@ -136,7 +140,7 @@ flowchart LR
 ### 1️⃣ Kaynağı indirin
 ```bat
 git clone https://github.com/burakceyy/tuf-fx-control
-cd fx-control
+cd tuf-fx-control
 ```
 ### 2️⃣ Derleyiciyi kurun (bir kez)
 ```bat
@@ -151,7 +155,7 @@ build.bat
 Ya da komutları elle çalıştırın:
 ```bat
 windres app.rc -O coff -o app.res
-gcc fxcontrol.c app.res -o FXControl.exe -municode -mwindows -O2 -s -static -ldwmapi -lwinmm -lgdi32 -ladvapi32 -lshell32
+gcc fxcontrol.c app.res -o FXControl.exe -municode -mwindows -O2 -s -static -ldwmapi -lwinmm -lgdi32 -ladvapi32 -lshell32 -lole32
 ```
 
 ## ⌨️ Kullanım
