@@ -56,7 +56,23 @@ static void EcAuto(void){ Lock(); Release(); Unlock(); }
 /* ---------- ayarlar ve durum ---------- */
 enum { M_AUTO, M_OFF, M_CURVE, M_MANUAL, M_SMART, M_TARGET, M_MAX };
 #define NP 7 /* eğri noktaları: 30..90 °C */
-typedef struct { int ver, lang, mode, man[2], curve[2][NP], stop, start, cut, back, kbUse, br, fx, rgb[3], spd, ct[2][NP], ramp, safe, light, target, prof[3][2][2][NP], chg, autorun, tc[3][3], tw, th, opt[7], ns, ne, perf, gv, hold, theme, acAuto, acp, dcp, top, scr, aspm, net, clam, hib, kbAc, kbDc, pulse, kbAwake, kbSleep, kbBoot, fnBind[6], uma, fnBindEx[4], fnBindEx2[10], audioMode, scrDim, cam, camLR, camUD, camDev, micDev, spkDev, closeAct; } Cfg; /* yeni alanlar sona eklenir */
+typedef struct { int ver, lang, mode, man[2], curve[2][NP], stop, start, cut, back, kbUse, br, fx, rgb[3], spd, ct[2][NP], ramp, safe, light, target, prof[3][2][2][NP], chg, autorun, tc[3][3], tw, th, opt[7], ns, ne, perf, gv, hold, theme, acAuto, acp, dcp, top, scr, aspm, net, clam, hib, kbAc, kbDc, pulse, kbAwake, kbSleep, kbBoot, fnBind[6], uma, fnBindEx[4], fnBindEx2[10], audioMode, scrDim, cam, camLR, camUD, camDev, micDev, spkDev, closeAct, solo, hyst, alert, trayTemp; } Cfg;
+/* uygulama profili: program açıkken uygulanacak ayarlar */
+typedef struct { wchar_t path[MAX_PATH]; int mode,perf,fx,kbUse,hold,target,rgb[3],man[2],curve[2][NP],ct[2][NP]; } AP;
+#define NA 4
+static AP ap[NA], apBase; static int apOn=-1;
+#define APF(X) X(mode) X(perf) X(fx) X(kbUse) X(hold) X(target)
+#define APA(X) X(rgb) X(man) X(curve) X(ct)
+static void Snap(AP *a,const Cfg *c){
+#define S1(f) a->f=c->f;
+#define SA(f) memcpy(a->f,c->f,sizeof a->f);
+    APF(S1) APA(SA)
+}
+static void Put(Cfg *c,const AP *a){
+#define P1(f) c->f=a->f;
+#define PA(f) memcpy(c->f,a->f,sizeof c->f);
+    APF(P1) APA(PA)
+} /* yeni alanlar sona eklenir */
 static volatile int asleep, fault; static UINT tbMsg;
 static Cfg cf={2,1,M_AUTO,{40,40},{{0,20,30,45,65,85,100},{0,20,30,45,65,85,100}},50,60,85,75,0,3,0,{255,122,24},1,{{30,40,50,60,70,80,90},{30,40,50,60,70,80,90}},0,1,0,70};
 static int armed, peak[2]; static int zone, kbState, cpuUse, ramUse, hist[2][120]; static ULONGLONG boostEnd; static HWND ovl;
@@ -68,14 +84,14 @@ static volatile LONG kbDirty; static volatile int kbOk=1; static int page=4, ext
 static HHOOK kbHook; static HWND mainW; static wchar_t lastKeyDbg[32];
 static volatile int temp[2], rpm[2], duty[2], linkOk=1, hot, idle, dirty=1, quit;
 static HANDLE wake, worker;
-static int tab, drag=-1;
+static int tab, drag=-1; static int mx, my;
 static float sc=1;
 
 static int Clamp(int v,int a,int b){ return v<a?a:v>b?b:v; }
 static void Fix(void){
     cf.tw=Clamp(cf.tw,35,85); cf.th=Clamp(cf.th,cf.tw+1,95); cf.ns=(cf.ns+24)%24; cf.ne=(cf.ne+24)%24; cf.perf=Clamp(cf.perf,0,3); cf.gv=Clamp(cf.gv,0,8); cf.hold=!!cf.hold; cf.theme=Clamp(cf.theme,0,5); if(cf.light&&!cf.theme) cf.theme=1; cf.light=cf.theme==1; cf.acAuto=!!cf.acAuto; cf.acp=Clamp(cf.acp,0,3); cf.dcp=Clamp(cf.dcp,0,3);
     cf.br=Clamp(cf.br,0,3); cf.fx=Clamp(cf.fx,0,12); cf.spd=Clamp(cf.spd,0,2); cf.pulse=Clamp(cf.pulse,0,2); cf.audioMode=Clamp(cf.audioMode,0,5); cf.scrDim=!!cf.scrDim; cf.cam=!!cf.cam;
-    cf.camLR=Clamp(cf.camLR,0,7); cf.camUD=Clamp(cf.camUD,0,7); cf.camDev=Clamp(cf.camDev,0,15); cf.micDev=Clamp(cf.micDev,0,16); cf.spkDev=Clamp(cf.spkDev,0,16); cf.closeAct=Clamp(cf.closeAct,0,2);
+    cf.camLR=Clamp(cf.camLR,0,7); cf.camUD=Clamp(cf.camUD,0,7); cf.camDev=Clamp(cf.camDev,0,15); cf.micDev=Clamp(cf.micDev,0,16); cf.spkDev=Clamp(cf.spkDev,0,16); cf.closeAct=Clamp(cf.closeAct,0,2); cf.solo=!!cf.solo; cf.hyst=Clamp(cf.hyst,0,10); cf.alert=cf.alert?Clamp(cf.alert,70,95):0; cf.trayTemp=!!cf.trayTemp;
     cf.kbAwake=!!cf.kbAwake; cf.kbSleep=!!cf.kbSleep; cf.kbBoot=!!cf.kbBoot; cf.uma=Clamp(cf.uma,0,5);
     for(int i=0;i<6;i++) cf.fnBind[i]=Clamp(cf.fnBind[i],0,33);
     for(int i=0;i<4;i++) cf.fnBindEx[i]=Clamp(cf.fnBindEx[i],0,33);
@@ -94,12 +110,18 @@ static void Cfg_(int save){
         cf.prof[p][f][0][i]=30+10*i; cf.prof[p][f][1][i]=PRE[p==0?3:p==1?1:2][i]; }
     if(!save){ static const int D[3][3]={{0,120,255},{255,122,0},{255,0,0}}; memcpy(cf.tc,D,sizeof D); cf.tw=60; cf.th=75; cf.ns=23; cf.ne=7; }
     if(!save){ static const int EX[4]={10,8,15,16}, EX2[10]={15,11,12,18,32,22,23,7,25,19}; cf.acp=2; cf.dcp=1; cf.kbAwake=1; cf.kbSleep=1; cf.kbBoot=1; cf.scrDim=1; cf.camLR=1; cf.camUD=2; for(int i=0;i<6;i++) cf.fnBind[i]=i+1; memcpy(cf.fnBindEx,EX,sizeof EX); memcpy(cf.fnBindEx2,EX2,sizeof EX2); }
-    if(!save) def=cf;
+    if(!save){ cf.hyst=3; def=cf; }
     HKEY k; Cfg t=cf; DWORD n=sizeof t, an=sizeof appPath;
     if(RegCreateKeyEx(HKEY_LOCAL_MACHINE,L"SOFTWARE\\FXControl",0,0,0,KEY_READ|KEY_WRITE,0,&k,0)) return;
-    if(save){ RegSetValueEx(k,L"cfg",0,REG_BINARY,(BYTE*)&cf,sizeof cf); RegSetValueEx(k,L"apps",0,REG_BINARY,(BYTE*)appPath,sizeof appPath); }
+    if(save){ { Cfg o=cf; if(apOn>=0) Put(&o,&apBase); RegSetValueEx(k,L"cfg",0,REG_BINARY,(BYTE*)&o,sizeof o); } RegSetValueEx(k,L"appprof",0,REG_BINARY,(BYTE*)ap,sizeof ap); RegSetValueEx(k,L"apps",0,REG_BINARY,(BYTE*)appPath,sizeof appPath); }
     else { if(!RegQueryValueEx(k,L"cfg",0,0,(BYTE*)&t,&n) && t.ver==2){ cf=t; Fix(); } RegQueryValueEx(k,L"apps",0,0,(BYTE*)appPath,&an); }
     RegCloseKey(k);
+}
+static void LoadAp(void){
+    HKEY k; DWORD n=sizeof ap;
+    if(RegOpenKeyEx(HKEY_LOCAL_MACHINE,L"SOFTWARE\\FXControl",0,KEY_READ,&k)) return;
+    RegQueryValueEx(k,L"appprof",0,0,(BYTE*)ap,&n); RegCloseKey(k);
+    for(int i=0;i<NA;i++) ap[i].path[MAX_PATH-1]=0;
 }
 static int Interp(const int *x,const int *y,int t){
     if(t<=x[0]) return y[0];
@@ -186,11 +208,14 @@ static DWORD WINAPI Worker(void *win){
         if(bios){ Release(); cur[0]=cur[1]=30; }
         else for(int f=0;f<2;f++){
             int t=temp[f], want;
-            if(m==M_OFF || (idle && m!=M_MAX)) want=0;
+            if(m==M_OFF || (idle && m!=M_MAX && m!=M_MANUAL)) want=0;
             else if(m==M_MAX) want=100;
             else if(m==M_MANUAL) want=cf.man[f];
             else if(m==M_TARGET) want=Clamp(cur[f]+Clamp((t-cf.target)*2,-down,up),20,100);
             else {
+                static int held[2];
+                if(fresh || t>held[f] || t<=held[f]-cf.hyst) held[f]=t;
+                t=held[f];
                 want = m==M_SMART ? Interp(PT,PRE[preset],t) : Interp(cf.ct[f],cf.curve[f],t);
                 if(!fresh) want=Clamp(want,cur[f]-down,cur[f]+up);
             }
@@ -222,12 +247,12 @@ static void Stop(void){ quit=1; SetEvent(wake); WaitForSingleObject(worker,5000)
 
 /* ---------- arayüz (mantıksal 760x640, 2x çizilip küçültülür) ---------- */
 static const COLORREF TH[6][6]={
- {RGB(18,18,18),RGB(29,29,29),RGB(60,60,60),RGB(236,239,246),RGB(150,150,150),RGB(224,190,96)},
- {RGB(243,241,236),RGB(255,255,255),RGB(230,227,219),RGB(33,31,28),RGB(112,108,100),RGB(204,154,40)},
- {RGB(20,8,10),RGB(36,15,19),RGB(78,36,42),RGB(255,236,238),RGB(180,132,138),RGB(255,72,84)},
- {RGB(7,16,30),RGB(14,29,51),RGB(34,60,96),RGB(228,242,255),RGB(128,162,196),RGB(60,185,255)},
- {RGB(5,14,8),RGB(10,26,16),RGB(28,62,40),RGB(220,255,230),RGB(120,172,136),RGB(50,224,110)},
- {RGB(18,10,32),RGB(32,20,54),RGB(66,46,102),RGB(242,234,255),RGB(166,146,200),RGB(186,134,255)}};
+ {RGB(10,12,19),RGB(21,25,37),RGB(40,47,68),RGB(238,242,250),RGB(138,148,171),RGB(255,163,64)},
+ {RGB(238,241,247),RGB(255,255,255),RGB(221,227,239),RGB(22,27,40),RGB(104,113,136),RGB(240,138,29)},
+ {RGB(17,7,9),RGB(30,13,17),RGB(58,26,33),RGB(255,237,239),RGB(181,134,141),RGB(255,84,98)},
+ {RGB(5,12,23),RGB(13,26,45),RGB(26,48,80),RGB(230,243,255),RGB(127,157,192),RGB(56,198,255)},
+ {RGB(5,15,11),RGB(13,29,22),RGB(26,54,41),RGB(226,255,239),RGB(127,175,152),RGB(46,229,157)},
+ {RGB(14,9,25),RGB(27,18,44),RGB(50,36,79),RGB(243,236,255),RGB(161,144,196),RGB(185,140,255)}};
 #define BG (TH[cf.theme][0])
 #define CARD (TH[cf.theme][1])
 #define LINE (TH[cf.theme][2])
@@ -239,21 +264,62 @@ static const COLORREF TH[6][6]={
 #define L_(tr,en) (cf.lang?(en):(tr))
 
 static const wchar_t *face=L"Segoe UI";
+/* GDI+ (sistemden yüklenir): kenarları yumuşatılmış yuvarlak kutular */
+static struct { int (WINAPI *Start)(ULONG_PTR*,const void*,void*), (WINAPI *From)(HDC,void**), (WINAPI *Smooth)(void*,int), (WINAPI *Offset)(void*,int),
+    (WINAPI *Path)(int,void**), (WINAPI *Arc)(void*,float,float,float,float,float,float), (WINAPI *Close)(void*), (WINAPI *Brush)(DWORD,void**),
+    (WINAPI *Fill)(void*,void*,void*), (WINAPI *Pen)(DWORD,float,int,void**), (WINAPI *Draw)(void*,void*,void*),
+    (WINAPI *DelG)(void*), (WINAPI *DelP)(void*), (WINAPI *DelB)(void*), (WINAPI *DelPen)(void*), (WINAPI *Line)(const float*,const float*,DWORD,DWORD,int,void**); } GP;
+static int GpInit(void){
+    static int state; if(state) return state>0;
+    state=-1;
+    HMODULE m=LoadLibraryEx(L"gdiplus.dll",0,LOAD_LIBRARY_SEARCH_SYSTEM32); if(!m) return 0;
+    const char *n[]={"GdiplusStartup","GdipCreateFromHDC","GdipSetSmoothingMode","GdipSetPixelOffsetMode","GdipCreatePath","GdipAddPathArc","GdipClosePathFigure",
+        "GdipCreateSolidFill","GdipFillPath","GdipCreatePen1","GdipDrawPath","GdipDeleteGraphics","GdipDeletePath","GdipDeleteBrush","GdipDeletePen","GdipCreateLineBrush"};
+    void **f=(void**)&GP;
+    for(int i=0;i<16;i++) if(!(f[i]=(void*)GetProcAddress(m,n[i]))) return 0;
+    struct { UINT32 ver; void *cb; BOOL a,b; } in={1,0,0,0}; ULONG_PTR tok;
+    if(GP.Start(&tok,&in,0)) return 0;
+    state=1; return 1;
+}
+static DWORD Argb(COLORREF c){ return 0xFF000000u|GetRValue(c)<<16|GetGValue(c)<<8|GetBValue(c); }
+static COLORREF Mix(COLORREF a,COLORREF b,double t);
 static void Box(HDC h,int x,int y,int w,int ht,int rad,COLORREF c){
+    int accent=c==ACC, big=w>240&&ht>=60;
+    int button=rad<ht&&((ht>=24&&ht<=60&&w<=420)||(ht>60&&ht<=180&&w<=240));
+    if(rad>=10&&rad<ht) rad=rad*13/10;
+    if(button && drag<0 && mx>=x&&mx<x+w&&my>=y&&my<y+ht) c=Mix(c,GetKeyState(VK_LBUTTON)<0?RGB(0,0,0):RGB(255,255,255),.11);
+    if(rad>1 && w>0 && ht>0 && GpInit()){
+        XFORM t,one={1,0,0,1,0,0}; GetWorldTransform(h,&t); SetWorldTransform(h,&one);
+        float X=x*t.eM11+t.eDx, Y=y*t.eM22+t.eDy, W=w*t.eM11, H=ht*t.eM22, d=rad*t.eM11;
+        if(d>W) d=W;
+        if(d>H) d=H;
+        void *g=0,*path=0,*br=0,*pen=0;
+        if(!GP.From(h,&g)){
+            GP.Smooth(g,4); GP.Offset(g,4); GP.Path(0,&path);
+            GP.Arc(path,X,Y,d,d,180,90); GP.Arc(path,X+W-d,Y,d,d,270,90); GP.Arc(path,X+W-d,Y+H-d,d,d,0,90); GP.Arc(path,X,Y+H-d,d,d,90,90); GP.Close(path);
+            float p0[2]={X,Y-1}, p1[2]={X,Y+H+1};
+            if(big||accent) GP.Line(p0,p1,Argb(Mix(c,RGB(255,255,255),accent?.24:.045)),Argb(c),0,&br); else GP.Brush(Argb(c),&br);
+            if(br) GP.Fill(g,br,path);
+            if(w>240&&ht>=60&&!GP.Pen(Argb(Mix(c,ACC,.16)),1,2,&pen)){ GP.Draw(g,pen,path); GP.DelPen(pen); }
+            GP.DelB(br); GP.DelP(path); GP.DelG(g);
+        }
+        SetWorldTransform(h,&t); return;
+    }
     SelectObject(h,GetStockObject(DC_BRUSH)); SelectObject(h,GetStockObject(NULL_PEN));
     SetDCBrushColor(h,c); RoundRect(h,x,y,x+w+1,y+ht+1,rad,rad);
 }
 static void Text(HDC h,const wchar_t*s,int x,int y,int w,int ht,int size,int bold,COLORREF c,UINT al){
-    static struct { int sz, b; const wchar_t *fc; HFONT f; } fc[24]; static int fn;
-    HFONT f=0;
+    static struct { int sz, b; const wchar_t *fc; HFONT f; } fc[64]; static int fn;
+    HFONT f=0; int temp=0;
     for(int i=0;i<fn;i++) if(fc[i].sz==size&&fc[i].b==bold&&fc[i].fc==face){ f=fc[i].f; break; }
     if(!f){
         f=CreateFont(-size,0,0,0,bold?700:400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,face);
-        if(fn<24){ fc[fn].sz=size; fc[fn].b=bold; fc[fn].fc=face; fc[fn].f=f; fn++; }
+        if(fn<64){ fc[fn].sz=size; fc[fn].b=bold; fc[fn].fc=face; fc[fn].f=f; fn++; }
+        else temp=1;
     }
     HGDIOBJ o=SelectObject(h,f); RECT r={x,y,x+w,y+ht};
     SetTextColor(h,c); DrawText(h,s,-1,&r,al|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-    SelectObject(h,o); if(fn>=24&&f!=fc[23].f) DeleteObject(f);
+    SelectObject(h,o); if(temp) DeleteObject(f);
 }
 static HGDIOBJ Pen(HDC h,int w,COLORREF c){
     LOGBRUSH b={BS_SOLID,c,0};
@@ -271,6 +337,7 @@ static void Gauge(HDC h,int f){
     wchar_t s[32]; int x=20+f*366, t=temp[f];
     COLORREF c=t>=cf.cut-5?RED:t>=cf.start?ACC:COOL;
     Box(h,x,64,354,150,20,CARD);
+    Box(h,x+42,99,88,88,88,Mix(CARD,c,.13));
     SetArcDirection(h,AD_CLOCKWISE);
     ArcDeg(h,x+86,143,58,270,LINE); ArcDeg(h,x+86,143,58,270.0*Clamp(t,0,100)/100,c);
     swprintf(s,32,L"%d°",t); Text(h,s,x+36,116,100,50,38,1,TXT,DT_CENTER);
@@ -405,7 +472,7 @@ static DWORD WINAPI Autorun(void *p){
     if(!code){ cf.autorun=on; Cfg_(1); }
     failed=code!=0; busy=0; return 0;
 }
-static int mx=-999, my=-999, tick, closeDlg, closeChk; static double ang[2];
+static int mx=-999, my=-999, tick, closeSel, closeChk; static HWND closeWin; static double ang[2];
 static void CamToggle(HWND w,int on);
 static float MicPeak(int on);
 static volatile int spkReset;
@@ -509,31 +576,35 @@ static void PaintSet(HDC h){
     for(int i=0;i<2;i++){
         Box(h,478+i*126,164,120,36,14,cf.lang==i?ACC:LINE); Text(h,lg[i],478+i*126,164,120,36,14,1,cf.lang==i?RGB(13,15,21):TXT,DT_CENTER);
     }
-    for(int i=0;i<6;i++){ int x=150+i*96; Box(h,x,220,90,36,14,cf.theme==i?TH[i][5]:TH[i][1]); Box(h,x+8,233,10,10,10,TH[i][5]);
+    for(int i=0;i<6;i++){ int x=154+i*96; Box(h,x,220,90,36,14,cf.theme==i?TH[i][5]:TH[i][1]); Box(h,x+8,233,10,10,10,TH[i][5]);
         Text(h,th[i],x+18,220,70,36,13,1,cf.theme==i?RGB(13,15,21):TH[i][3],DT_CENTER); }
     Box(h,20,292,720,102,20,CARD); Text(h,L_(L"Pil şarj sınırı",L"Battery charge limit"),36,300,400,26,14,1,ACC,DT_LEFT);
     Seg(h,ch,3,cf.chg==60?0:cf.chg==80?1:cf.chg==100?2:-1,342);
     Box(h,20,406,720,168,20,CARD); Text(h,L_(L"Aygıt Seçimi (Kamera / Ses)",L"Device Selection (Camera / Audio)"),36,414,400,26,14,1,ACC,DT_LEFT);
     { const wchar_t *dl[]={L_(L"Kamera",L"Camera"),L_(L"Mikrofon",L"Microphone"),L_(L"Hoparlör",L"Speaker")};
-      for(int i=0;i<3;i++){ int y=446+i*40, hov=mx>=340&&mx<724&&my>=y&&my<y+32;
+      for(int i=0;i<3;i++){ int y=446+i*40, hov=mx>=478&&mx<724&&my>=y&&my<y+32;
           Text(h,dl[i],36,y,280,32,14,0,TXT,DT_LEFT);
-          Box(h,340,y,384,32,12,hov?Mix(LINE,ACC,.35):LINE); Text(h,devNm[i],352,y,360,32,13,1,TXT,DT_CENTER); } }
+          Box(h,478,y,246,32,12,hov?Mix(LINE,ACC,.35):LINE); Text(h,devNm[i],486,y,230,32,13,1,TXT,DT_CENTER); } }
     Box(h,20,586,720,66,20,CARD);
     Box(h,36,600,688,38,14,armed?RED:LINE);
     Text(h,armed?L_(L"Emin misiniz? Onaylamak için tekrar tıklayın",L"Are you sure? Click again to confirm"):L_(L"Ayarları varsayılana döndür",L"Reset settings to default"),36,600,688,38,14,1,TXT,DT_CENTER);
     if(failed) Text(h,L_(L"İşlem başarısız oldu",L"The operation failed"),20,658,720,24,14,0,ACC,DT_CENTER);
 }
+static void AppOff(void); static void ApplyAll(HWND w);
 static void SetClick(HWND w,int x,int y){
     int was=armed; armed=failed=0;
     if(x>=604&&x<724&&y>=108&&y<144){ if(!busy){ busy=1; CloseHandle(CreateThread(0,0,Autorun,(void*)(INT_PTR)!cf.autorun,0,0)); } return; }
     if(x>=478&&x<724&&y>=164&&y<200) cf.lang=x>=604;
-    else if(x>=150&&x<726&&y>=220&&y<256){ cf.theme=(x-150)/96; cf.light=cf.theme==1; BOOL d=!cf.light; DwmSetWindowAttribute(w,20,&d,sizeof d); }
+    else if(x>=154&&x<724&&y>=220&&y<256){ cf.theme=Clamp((x-154)/96,0,5); cf.light=cf.theme==1; BOOL d=!cf.light; DwmSetWindowAttribute(w,20,&d,sizeof d); }
     else if(x>=36&&x<724&&y>=342&&y<378){ static const int V[]={60,80,100}; cf.chg=V[Clamp((x-36)*3/688,0,2)]; chgDirty=1; }
-    else if(x>=340&&x<724&&y>=446&&y<566){ int i=(y-446)/40, ry=(y-446)%40; if(i<3&&ry<32) PickDevMenu(w,i); return; }
+    else if(x>=478&&x<724&&y>=446&&y<566){ int i=(y-446)/40, ry=(y-446)%40; if(i<3&&ry<32) PickDevMenu(w,i); return; }
     else if(x>=36&&x<724&&y>=600&&y<638){
         if(!was){ armed=1; return; }
-        Cfg k=def; k.lang=cf.lang; k.autorun=cf.autorun; k.chg=cf.chg; k.kbUse=cf.kbUse; k.aspm=cf.aspm; k.net=cf.net; k.clam=cf.clam; k.hib=cf.hib; cf=k; SetWindowPos(w,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
-        BOOL d=1; DwmSetWindowAttribute(w,20,&d,sizeof d); ShowWindow(ovl,SW_HIDE); kbDirty=1; RefreshDevNames();
+        int ar=cf.autorun; AppOff(); cf=def; cf.autorun=ar; cf.chg=100; cf.kbUse=1;
+        memset(appPath,0,sizeof appPath); memset(ap,0,sizeof ap);
+        ApplyAll(w); BOOL d=1; DwmSetWindowAttribute(w,20,&d,sizeof d); RefreshDevNames();
+        if(ar&&!busy){ busy=1; CloseHandle(CreateThread(0,0,Autorun,0,0,0)); }
+        return;
     }
     else return;
     Cfg_(1); Apply();
@@ -642,9 +713,9 @@ static void Visual(void){
 }
 static const wchar_t *GV[]={L"Default",L"Racing",L"Scenery",L"RTS/RPG",L"FPS",L"Cinema",L"Eyecare",L"Vivid",L"E-Reading"};
 static void PaintVis(HDC h){
-    for(int i=0;i<9;i++){ int x=20+i%3*244, y=64+i/3*132;
-        Box(h,x,y,232,120,20,cf.gv==i?ACC:CARD); Text(h,GV[i],x,y,232,120,22,1,cf.gv==i?RGB(13,15,21):TXT,DT_CENTER); }
-    Text(h,failed?L_(L"Ekran modu uygulanamadı",L"Could not apply the screen mode"):L_(L"Uygulama kapanınca ekran normale döner",L"Colors return to normal when the app exits"),20,470,720,24,13,0,DIM,DT_CENTER);
+    for(int i=0;i<9;i++){ int x=20+i%3*244, y=64+i/3*207, on=cf.gv==i, hov=mx>=x&&mx<x+232&&my>=y&&my<y+195;
+        Box(h,x,y,232,195,22,on?ACC:hov?Mix(CARD,ACC,.14):CARD); Text(h,GV[i],x,y,232,195,24,1,on?RGB(13,15,21):TXT,DT_CENTER); }
+    if(failed) Text(h,L_(L"Ekran modu uygulanamadı",L"Could not apply the screen mode"),300,20,320,26,13,0,RED,DT_RIGHT);
 }
 /* ---------- giriş: sistem kullanımı ---------- */
 typedef struct { DWORD st; double v; } PdhVal;
@@ -683,17 +754,46 @@ static void Spin(HDC h,int cx,int cy,int r,double a,COLORREF c){
     Box(h,cx-4,cy-4,8,8,8,TXT);
 }
 static void Icon(HDC h,const wchar_t *g,int x,int y,int w,int ht,int size,COLORREF c){ face=L"Segoe Fluent Icons"; Text(h,g,x,y,w,ht,size,0,c,DT_CENTER); face=L"Segoe UI"; }
+static void Logo(HDC h,int x,int y,int sz){
+    static struct { int px; HBITMAP b; } c[4]; static int n;
+    XFORM t,one={1,0,0,1,0,0}; GetWorldTransform(h,&t);
+    int px=(int)(sz*t.eM11+.5f), X=(int)(x*t.eM11+t.eDx), Y=(int)(y*t.eM22+t.eDy), i=0;
+    if(px<1||px>256) return;
+    while(i<n&&c[i].px!=px) i++;
+    if(i==n){
+        HICON ic=(HICON)LoadImage(GetModuleHandle(0),MAKEINTRESOURCE(1),IMAGE_ICON,256,256,0); ICONINFO ii;
+        if(!ic||!GetIconInfo(ic,&ii)) return;
+        static DWORD src[256*256]; DWORD *dst=0;
+        BITMAPINFO bi={{sizeof(BITMAPINFOHEADER),256,-256,1,32,BI_RGB}};
+        HDC sd=GetDC(0); GetDIBits(sd,ii.hbmColor,0,256,src,&bi,DIB_RGB_COLORS);
+        bi.bmiHeader.biWidth=px; bi.bmiHeader.biHeight=-px;
+        HBITMAP b=CreateDIBSection(sd,&bi,DIB_RGB_COLORS,(void**)&dst,0,0); ReleaseDC(0,sd);
+        DeleteObject(ii.hbmColor); DeleteObject(ii.hbmMask); DestroyIcon(ic);
+        if(!b) return;
+        for(int v=0;v<px;v++) for(int u=0;u<px;u++){
+            int x0=u*256/px, x1=(u+1)*256/px, y0=v*256/px, y1=(v+1)*256/px; unsigned A=0,R=0,G=0,B=0,k=0;
+            for(int q=y0;q<y1;q++) for(int p=x0;p<x1;p++){ DWORD s=src[q*256+p]; unsigned a=s>>24;
+                A+=a; R+=((s>>16)&255)*a/255; G+=((s>>8)&255)*a/255; B+=(s&255)*a/255; k++; }
+            dst[v*px+u]=(A/k)<<24|(R/k)<<16|(G/k)<<8|(B/k);
+        }
+        if(n==4){ DeleteObject(c[0].b); i=0; } else n++;
+        c[i].px=px; c[i].b=b;
+    }
+    HDC m=CreateCompatibleDC(h); HGDIOBJ o=SelectObject(m,c[i].b); BLENDFUNCTION bf={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    SetWorldTransform(h,&one); GdiAlphaBlend(h,X,Y,px,px,m,0,0,px,px,bf); SetWorldTransform(h,&t);
+    SelectObject(m,o); DeleteDC(m);
+}
 static void Section(HDC h,const wchar_t *t,int y){
-    for(int i=0;i<3;i++){ HGDIOBJ o=Pen(h,3,RED); MoveToEx(h,22+i*8,y+7,0); LineTo(h,30+i*8,y+19); Unpen(h,o); }
-    Text(h,t,56,y,400,26,17,1,TXT,DT_LEFT);
+    Box(h,22,y+4,5,18,5,ACC);
+    Text(h,t,36,y,400,26,17,1,TXT,DT_LEFT);
 }
 static void Row(HDC h,int x,int y,const wchar_t *k,const wchar_t *v,double pct){
     static float sm[16]; int id=((x>200)*8+(y-180)/34)&15;
     sm[id]+=((float)(pct<0?0:pct>1?1:pct)-sm[id])*.2f; int w=(int)(340*sm[id]);
     COLORREF c=y<320?(x<200?RGB(255,128,48):RGB(70,200,110)):(x<200?RGB(40,180,255):RGB(170,100,255));
     Text(h,k,x,y,180,24,14,0,DIM,DT_LEFT); Text(h,v,x+140,y,200,24,14,1,TXT,DT_RIGHT);
-    Box(h,x,y+25,340,4,4,LINE);
-    if(w>2){ Grad(h,x,y+25,w,4,c,Mix(c,RGB(255,230,120),.6)); int g=(tick*7+id*23)%340; if(g<w-18) Box(h,x+g,y+25,18,4,4,Mix(c,RGB(255,255,255),.75)); }
+    Box(h,x,y+25,340,6,6,LINE);
+    if(w>5) Box(h,x,y+25,w,6,6,c);
 }
 static const wchar_t *PM[4][2]={{L"Windows",L"Windows"},{L"Sessiz",L"Silent"},{L"Performans",L"Performance"},{L"Turbo",L"Turbo"}};
 static DWORD WINAPI GpuThread(void *p){
@@ -715,10 +815,10 @@ static void PaintHome(HDC h){
     for(int i=0;i<2;i++){ Box(h,10+i*378,138,362,178,18,CARD); Box(h,10+i*378,320,362,116,18,CARD); }
     if(eco>=0){ Box(h,10,490,740,90,18,CARD); Box(h,10,586,740,76,18,CARD); }
     else Box(h,10,496,740,156,18,CARD);
-    Grad(h,10,52,740,56,RGB(110,60,200),RGB(235,100,40));
-    Text(h,L"ASUS TUF GAMING F15",24,54,720,30,24,1,RGB(255,255,255),DT_LEFT);
-    swprintf(v,64,L"%.60ls",cpu); Text(h,v,24,84,430,20,12,0,RGB(255,240,230),DT_LEFT); Text(h,gpu,450,84,288,20,12,0,RGB(255,240,230),DT_RIGHT);
-    for(int f=0;f<2;f++) Spin(h,660+f*56,76,f?17:19,ang[f],RGB(255,255,255));
+    Box(h,10,52,740,56,18,Mix(CARD,ACC,.14)); Box(h,10,66,5,28,5,ACC);
+    Text(h,L"ASUS TUF GAMING F15",24,54,600,30,23,1,TXT,DT_LEFT);
+    swprintf(v,64,L"%.60ls",cpu); Text(h,v,24,83,430,20,12,0,DIM,DT_LEFT); Text(h,gpu,450,83,288,20,12,1,ACC,DT_RIGHT);
+    for(int f=0;f<2;f++) Spin(h,682+f*40,69,12,ang[f],ACC);
     Section(h,L_(L"Sistem Kullanımı",L"System Usage"),112);
     Text(h,L_(L"İşlemci",L"CPU"),20,142,340,36,28,0,TXT,DT_LEFT); Text(h,L"GPU",400,142,340,36,28,0,TXT,DT_LEFT);
     const wchar_t *ck=L_(L"Sıklık",L"Clock"), *uk=L_(L"Kullanım",L"Usage"), *tk=L_(L"Sıcaklık",L"Temperature");
@@ -1190,13 +1290,30 @@ static int PickApp(HWND w,int idx){
     if(ok){ wcscpy(appPath[idx],fn); *BindPtr(idx)=33; Cfg_(1); }
     return ok;
 }
+static int RunAsUser(const wchar_t *file,const wchar_t *arg){
+    DWORD pid=0; int ok=0; HANDLE pr,tk,dup;
+    GetWindowThreadProcessId(GetShellWindow(),&pid);
+    if(!pid || !(pr=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid))) return 0;
+    if(OpenProcessToken(pr,TOKEN_DUPLICATE|TOKEN_QUERY,&tk)){
+        if(DuplicateTokenEx(tk,MAXIMUM_ALLOWED,0,SecurityImpersonation,TokenPrimary,&dup)){
+            wchar_t cl[2*MAX_PATH+16]; STARTUPINFOW si={sizeof si}; PROCESS_INFORMATION pi;
+            swprintf(cl,2*MAX_PATH+16,arg?L"\"%ls\" \"%ls\"":L"\"%ls\"",file,arg);
+            ok=CreateProcessWithTokenW(dup,LOGON_WITH_PROFILE,0,cl,0,0,0,&si,&pi);
+            if(ok){ CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+            CloseHandle(dup);
+        }
+        CloseHandle(tk);
+    }
+    CloseHandle(pr); return ok;
+}
+static void Open(const wchar_t *f){ if(!RunAsUser(f,0) && !RunAsUser(L"explorer.exe",f)) failed=1; }
 static void RunFnAction(HWND w,int idx,int act){
     if(act==1){ BYTE k[3]={VK_VOLUME_DOWN}; Keys(k); }
     else if(act==2){ BYTE k[3]={VK_VOLUME_UP}; Keys(k); }
     else if(act==3) MuteMic();
     else if(act==4){ int fn=Dsts(0x00100023); if(fn>=0){ DWORD v=!fn; failed=!Devs(0x00100023,(BYTE*)&v,4); } }
     else if(act==5){ cf.gv=(cf.gv+1)%9; Visual(); Cfg_(1); }
-    else if(act==6) ShellExecute(0,L"open",L"calc.exe",0,0,SW_SHOWNORMAL);
+    else if(act==6) Open(L"calc.exe");
     else if(act==7){ cf.perf=(cf.perf+1)%4; chgDirty=1; Cfg_(1); Apply(); }
     else if(act==8){ cf.mode=(cf.mode+1)%7; cf.hold=1; fault=0; Cfg_(1); Apply(); }
     else if(act==9) Hz(1);
@@ -1218,12 +1335,12 @@ static void RunFnAction(HWND w,int idx,int act){
     else if(act==25){ cf.pulse=cf.pulse==2?0:2; cf.kbUse=1; InterlockedExchange(&kbDirty,1); Cfg_(1); Apply(); }
     else if(act==26){ cf.pulse=cf.pulse==1?0:1; cf.kbUse=1; InterlockedExchange(&kbDirty,1); Cfg_(1); Apply(); }
     else if(act==27){ cf.top=!cf.top; if(w) SetWindowPos(w,cf.top?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE); Cfg_(1); }
-    else if(act==28) ShellExecute(0,L"open",L"notepad.exe",0,0,SW_SHOWNORMAL);
-    else if(act==29) ShellExecute(0,L"open",L"cmd.exe",0,0,SW_SHOWNORMAL);
+    else if(act==28) Open(L"notepad.exe");
+    else if(act==29) Open(L"cmd.exe");
     else if(act==30){ cf.opt[O_NIGHT]=!cf.opt[O_NIGHT]; cf.kbUse=1; Cfg_(1); Apply(); }
     else if(act==31){ cf.opt[O_GAME]=!cf.opt[O_GAME]; Cfg_(1); Apply(); }
     else if(act==32) SleepNow();
-    else if(act==33&&idx>=0&&idx<20&&appPath[idx][0]) ShellExecute(0,L"open",appPath[idx],0,0,SW_SHOWNORMAL);
+    else if(act==33&&idx>=0&&idx<20&&appPath[idx][0]) Open(appPath[idx]);
     if(w) InvalidateRect(w,0,0);
 }
 static const wchar_t *ActName(int i,int v){
@@ -1262,16 +1379,16 @@ static void BindMenu(HWND w,int idx){
     if(c==133) PickApp(w,idx);
     else if(c>=100){ *BindPtr(idx)=c-100; Cfg_(1); }
 }
+static void PaintNew(HDC h); static void NewClick(HWND w,int x,int y);
 static void PaintExt(HDC h){
-    { const wchar_t *st[]={L_(L"Sistem & Güç",L"System & Power"),L_(L"Tuş Atamaları",L"Key Bindings")};
-      for(int i=0;i<2;i++){ int x=20+i*366, on=extTab==i;
-          Box(h,x,50,354,30,12,on?ACC:CARD); Text(h,st[i],x,50,354,30,13,1,on?RGB(13,15,21):TXT,DT_CENTER); } }
+    { const wchar_t *st[]={L_(L"Sistem & Güç",L"System & Power"),L_(L"Tuş Atamaları",L"Key Bindings"),L_(L"Profiller & Diğer",L"Profiles & More")};
+      for(int i=0;i<3;i++){ int x=20+i*244, on=extTab==i;
+          Box(h,x,50,232,30,12,on?ACC:CARD); Text(h,st[i],x,50,232,30,13,1,on?RGB(13,15,21):TXT,DT_CENTER); } }
+    if(extTab==2){ PaintNew(h); return; }
     if(extTab==1){
         const wchar_t *kn[]={L"FN + F2",L"FN + F3",L"FN + F4",L"FN + C",L"FN + V",L"FN + NmEnt",L"FN + F1",L"FN + F5",L"PrtSc",L_(L"Oynat/Duraklat",L"Play/Pause"),
             L"FN + F6",L"FN + F7",L"FN + F8",L"FN + F9",L"FN + F11",L_(L"Sonraki Parça",L"Next Track"),L_(L"Önceki Parça",L"Prev Track"),L"Ctrl + Alt + 1",L"Ctrl + Alt + 2",L"Ctrl + Alt + 3"};
         Text(h,L_(L"Tuş Atamaları (20 Kısayol • Menü ve Uygulama Seçimi)",L"Key Bindings (20 Shortcuts • Menu & App Picker)"),36,88,520,40,14,1,ACC,DT_LEFT);
-        { int hov=mx>=604&&mx<724&&my>=93&&my<123;
-          Box(h,604,93,120,30,10,hov?Mix(LINE,ACC,.35):LINE); Text(h,L_(L"Sıfırla",L"Reset"),604,93,120,30,13,1,TXT,DT_CENTER); }
         for(int i=0;i<20;i++){ int col=i>=10, row=i%10, x=20+col*366, y=136+row*48, v=*BindPtr(i);
             Box(h,x,y,354,42,12,CARD);
             Text(h,kn[i],x+12,y,118,42,13,1,TXT,DT_LEFT);
@@ -1318,10 +1435,9 @@ static void PaintExt(HDC h){
 }
 static void ExtClick(HWND w,int x,int y){
     int was=armed; armed=failed=0;
-    if(y>=50&&y<80&&x>=20&&x<740){ extTab=x>=386; return; }
+    if(y>=50&&y<80&&x>=20&&x<740){ extTab=Clamp((x-20)/244,0,2); return; }
+    if(extTab==2){ NewClick(w,x,y); return; }
     if(extTab==1){
-        if(y>=93&&y<123&&x>=604&&x<724){ static const int EX[4]={10,8,15,16}, EX2[10]={15,11,12,18,32,22,23,7,25,19};
-            for(int i=0;i<6;i++) cf.fnBind[i]=i+1; memcpy(cf.fnBindEx,EX,sizeof EX); memcpy(cf.fnBindEx2,EX2,sizeof EX2); memset(appPath,0,sizeof appPath); Cfg_(1); return; }
         if(y<136||y>=616||x<20||x>=740) return;
         int col=x>=386, cx=20+col*366, row=(y-136)/48, ry=(y-136)%48, i=col*10+row;
         if(row>9||ry<5||ry>=37) return;
@@ -1346,20 +1462,25 @@ static void ExtClick(HWND w,int x,int y){
     else { if(!was){ armed=1; return; } Services(1); return; }
     Cfg_(1); Apply();
 }
+static int rsArm; /* sıfırlama onayı bekleniyor */
+static int CanUndo(void); static int UndoX(void);
 static void Paint(HDC h){
     wchar_t s[64];
     Box(h,-200,-30,990,750,0,BG);
     { static const int V[]={4,0,1,5,6,3,2,7};
       static const wchar_t *G[]={L"\xE80F",L"\xE9CA",L"\xEA80",L"\xE7F4",L"\xE7F8",L"\xE9D9",L"\xE713",L"\xE712"};
       const wchar_t *tn[]={L_(L"Giriş",L"Home"),L"Fan",L_(L"Işıklar",L"Lights"),L_(L"Ekran Ayarları",L"Screen"),L_(L"Kontrol",L"Control"),L_(L"Sistem",L"System"),L_(L"Ayarlar",L"Settings"),L_(L"Ek",L"Extra")};
-      Box(h,-170,-30,162,750,0,CARD); Text(h,L"FX Control",-150,14,130,36,18,1,TXT,DT_LEFT);
-      static const COLORREF IC[]={RGB(255,150,40),RGB(40,180,255),RGB(245,200,40),RGB(70,200,110),RGB(170,100,255),RGB(60,200,190),RGB(240,90,130),RGB(150,170,200)};
-      Grad(h,-150,54,110,3,RGB(170,100,255),RGB(255,130,40));
+      Box(h,-162,8,150,674,20,CARD);
+      Logo(h,-153,17,40);
+      Text(h,L"Control",-108,20,94,34,18,1,TXT,DT_LEFT);
       for(int i=0;i<8;i++){ int y=70+i*48, on=page==V[i], hov=mx<0&&my>=y&&my<y+42;
-        if(hov&&!on) Box(h,-170,y,162,42,0,Mix(CARD,IC[i],.12));
-        if(on){ Grad(h,-170,y,162,42,Mix(CARD,IC[i],.45),CARD); Box(h,-170,y,4,42,0,IC[i]); Text(h,tn[i],20,14,300,36,22,1,TXT,DT_LEFT); }
-        Icon(h,G[i],-158,y,32,42,hov?23:20,IC[i]); Text(h,tn[i],-118,y,108,42,14,on,on?TXT:DIM,DT_LEFT); } }
-    Text(h,linkOk?L_(L"● Bağlı",L"● Connected"):L_(L"● Bağlantı yok",L"● No connection"),590,14,148,36,13,0,linkOk?RGB(70,210,130):RED,DT_RIGHT);
+        if(on){ Box(h,-154,y+1,134,40,14,Mix(CARD,ACC,.17)); Box(h,-154,y+11,4,20,4,ACC); Box(h,20,22,5,22,5,ACC); Text(h,tn[i],34,14,300,36,24,1,TXT,DT_LEFT); }
+        else if(hov) Box(h,-154,y+1,134,40,14,LINE);
+        Icon(h,G[i],-148,y,30,42,hov?21:19,on||hov?ACC:DIM); Text(h,tn[i],-112,y,94,42,13,on,on||hov?TXT:DIM,DT_LEFT); } }
+    Text(h,linkOk?L_(L"● Bağlı",L"● Connected"):L_(L"● Bağlantı yok",L"● No connection"),-150,648,130,28,13,0,linkOk?RGB(70,210,130):RED,DT_LEFT);
+    if(page!=2&&page!=4&&page!=5){ Box(h,630,18,110,28,12,rsArm?RED:CARD);
+        Text(h,rsArm?L_(L"Emin misiniz?",L"Are you sure?"):L_(L"Varsayılan",L"Defaults"),630,18,110,28,13,1,TXT,DT_CENTER); }
+    if(page!=2&&CanUndo()){ int ux=UndoX(); Box(h,ux,18,110,28,12,CARD); Text(h,L_(L"Geri al",L"Undo"),ux,18,110,28,13,1,TXT,DT_CENTER); }
     if(page==3) PaintSys(h);
     else if(page==2) PaintSet(h);
     else if(page==7) PaintExt(h);
@@ -1382,6 +1503,7 @@ static void Paint(HDC h){
         Text(h,f?L"GPU":L"CPU",40,y-14,60,28,15,1,DIM,DT_LEFT);
         Box(h,100,y-4,540,8,8,LINE); Box(h,100,y-4,v*540/100,8,8,ACC); Box(h,89+v*540/100,y-11,22,22,22,ACC);
         swprintf(s,64,L"%d%%",v); Text(h,s,655,y-14,70,28,18,1,TXT,DT_RIGHT);
+        if(f) Text(h,L_(L"Sıcaklıktan bağımsız sabit hız (BIOS koruması hariç)",L"Constant speed regardless of temperature (except BIOS protection)"),20,455,720,24,14,0,DIM,DT_CENTER);
     } else if(cf.mode==M_TARGET){
         int v=(cf.target-55)*540/30;
         swprintf(s,64,L"%d°C",cf.target); Text(h,s,20,300,720,60,44,1,ACC,DT_CENTER);
@@ -1391,6 +1513,8 @@ static void Paint(HDC h){
         Text(h,cf.mode==M_MAX?L"100%":preset>0?pn[preset]:L"…",20,330,720,60,44,1,ACC,DT_CENTER);
         Text(h,cf.mode==M_MAX?L_(L"Her iki fan tam hızda",L"Both fans at full speed"):L_(L"<60° Sessiz  •  60–74° Dengeli  •  75°+ Turbo",L"<60° Silent  •  60–74° Balanced  •  75°+ Turbo"),20,420,720,24,14,0,DIM,DT_CENTER);
     } else {
+        Box(h,400,18,220,28,12,cf.solo?ACC:CARD);
+        Text(h,cf.solo?L_(L"Diğer noktaları koru: AÇIK",L"Keep other points: ON"):L_(L"Diğer noktaları koru: KAPALI",L"Keep other points: OFF"),400,18,220,28,13,1,cf.solo?RGB(13,15,21):TXT,DT_CENTER);
         for(int i=0;i<2;i++){ Box(h,36+i*66,292,62,24,10,tab==i?LINE:CARD);
             Text(h,i?L"GPU":L"CPU",36+i*66,292,62,24,13,1,tab==i?TXT:DIM,DT_CENTER); }
         const wchar_t *pf[]={L_(L"Oyun",L"Game"),L_(L"Ders",L"Study"),L_(L"Film",L"Movie"),L_(L"Kaydet",L"Save")};
@@ -1424,27 +1548,13 @@ static void Paint(HDC h){
         : !linkOk?L_(L"EC okunamıyor: ASUS System Control Interface kurulu mu?",L"Cannot read EC: is ASUS System Control Interface installed?")
         : cf.mode==M_AUTO&&preset<0?L_(L"Fanları BIOS yönetiyor",L"BIOS is managing the fans")
         : hot?L_(L"Sıcaklık koruması: kontrol BIOS’ta",L"Thermal protection: BIOS in control")
-        : idle||cf.mode==M_OFF?L_(L"Fanlar durduruldu",L"Fans stopped")
+        : (idle&&cf.mode!=M_MANUAL)||cf.mode==M_OFF?L_(L"Fanlar durduruldu",L"Fans stopped")
         : L_(L"Fanlar FX Control tarafından yönetiliyor",L"The program is managing the fans");
     const wchar_t *rn[]={L_(L"Yumuşak",L"Smooth"),L_(L"Hızlı",L"Fast"),L_(L"Anında",L"Instant")};
     Box(h,20,610,354,40,16,cf.safe?ACC:CARD);
     Text(h,cf.safe?L_(L"Sıcaklık koruması: AÇIK",L"Safety cut-in: ON"):L_(L"Koruma: KAPALI (sınır 92°C)",L"Safety: OFF (limit 92°C)"),20,610,354,40,14,1,cf.safe?RGB(13,15,21):TXT,DT_CENTER);
     Box(h,386,610,354,40,16,CARD); swprintf(s,64,L"%ls: %ls",L_(L"Hız geçişi",L"Ramp"),rn[cf.ramp]); Text(h,s,386,610,354,40,14,1,TXT,DT_CENTER);
     Text(h,info,20,658,720,24,13,0,hot||!linkOk?ACC:DIM,DT_CENTER);
-    }
-    if(closeDlg){
-        Box(h,129,199,502,262,22,ACC); Box(h,130,200,500,260,21,CARD);
-        Box(h,356,218,48,48,16,Mix(CARD,ACC,.18)); Icon(h,L"\xE7E8",356,218,48,48,22,ACC);
-        Text(h,L_(L"Arka planda çalışmaya devam etsin mi?",L"Keep running in the background?"),148,274,464,30,18,1,TXT,DT_CENTER);
-        Text(h,L_(L"Tepside kalırsa fan, ışık ve kısayol kontrolleri aktif kalır.",L"Fan, lighting and shortcut controls stay active in the tray."),148,304,464,22,13,0,DIM,DT_CENTER);
-        { int hov=mx>=295&&mx<465&&my>=342&&my<370;
-          Box(h,300,346,20,20,6,closeChk?ACC:LINE);
-          if(closeChk) Text(h,L"✓",300,345,20,20,13,1,RGB(13,15,21),DT_CENTER);
-          Text(h,L_(L"Bir daha gösterme",L"Don't ask again"),328,342,160,28,14,hov,hov?TXT:DIM,DT_LEFT); }
-        { const wchar_t *bn[]={L_(L"Arka Planda Tut",L"Minimize to Tray"),L_(L"Uygulamayı Kapat",L"Exit App"),L_(L"İptal",L"Cancel")};
-          for(int i=0;i<3;i++){ int x=148+i*158, y=396, w=148, hov=mx>=x&&mx<x+w&&my>=y&&my<y+42;
-              COLORREF bg=i==0?ACC:i==1?(hov?RED:Mix(LINE,RED,.35)):(hov?Mix(LINE,ACC,.35):LINE);
-              Box(h,x,y,w,42,12,bg); Text(h,bn[i],x,y,w,42,13,1,i==0?RGB(13,15,21):TXT,DT_CENTER); } }
     }
 }
 static void Drag(int x,int y){
@@ -1455,7 +1565,7 @@ static void Drag(int x,int y){
         int *c=cf.curve[tab], *t=cf.ct[tab], v=Clamp((466-y)*100/125,0,100);
         c[drag]=v;
         t[drag]=Clamp(30+(x-70)*70/648, drag?t[drag-1]+2:30, drag<NP-1?t[drag+1]-2:100);
-        for(int i=0;i<NP;i++) if((i<drag&&c[i]>v)||(i>drag&&c[i]<v)) c[i]=v;
+        if(!cf.solo) for(int i=0;i<NP;i++) if((i<drag&&c[i]>v)||(i>drag&&c[i]<v)) c[i]=v;
     }
 }
 static int KbClick(int x,int y){
@@ -1488,21 +1598,136 @@ static void Changed(void){
     if(page==1){ cf.kbUse=1; InterlockedExchange(&kbDirty,1); }
     Cfg_(1); Apply();
 }
-static void Click(HWND w,int x,int y){
-    if(closeDlg){
-        if(x<130||x>=630||y<200||y>=460){ closeDlg=0; return; }
-        if(x>=295&&x<490&&y>=342&&y<370){ closeChk=!closeChk; return; }
-        if(y>=396&&y<438){
-            for(int i=0;i<3;i++){ int bx=148+i*158; if(x>=bx&&x<bx+148){
-                closeDlg=0;
-                if(i<2&&closeChk){ cf.closeAct=i+1; Cfg_(1); }
-                if(i==0) ShowWindow(w,SW_HIDE);
-                else if(i==1) DestroyWindow(w);
-                return;
-            } }
-        }
-        return;
+static Cfg undoC; static wchar_t undoApp[20][MAX_PATH]; static AP undoAp[NA]; static int hasUndo, undoPage, undoTab;
+/* Varsayılan'ın yanında; o yoksa sağ köşede; Fan'da "noktaları koru" varsa onun solunda */
+static int UndoX(void){
+    if(page==0&&(cf.mode==M_AUTO||cf.mode==M_OFF||cf.mode==M_CURVE)) return 280;
+    return page==4||page==5?630:510;
+}
+static int CanUndo(void){ return hasUndo && page==undoPage && (page!=7||extTab==undoTab) && (memcmp(&undoC,&cf,sizeof cf)||memcmp(undoApp,appPath,sizeof appPath)||memcmp(undoAp,ap,sizeof ap)); }
+static void ApplyAll(HWND w){
+    Fix(); InterlockedExchange(&kbDirty,cf.kbUse); chgDirty=1; Visual(); CamToggle(w,cf.cam);
+    SetWindowPos(w,cf.top?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
+    ShowWindow(ovl,cf.opt[O_OVL]?SW_SHOWNOACTIVATE:SW_HIDE); Cfg_(1); Apply();
+}
+static void AppOff(void){ if(apOn>=0){ Put(&cf,&apBase); apOn=-1; InterlockedExchange(&kbDirty,cf.kbUse); chgDirty=1; Apply(); } }
+static void AppTick(void){
+    static ULONGLONG last; if(GetTickCount64()-last<2000) return; last=GetTickCount64();
+    int found=-1, any=0; for(int i=0;i<NA;i++) any|=ap[i].path[0]!=0;
+    HANDLE sn=any?CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0):INVALID_HANDLE_VALUE;
+    if(sn!=INVALID_HANDLE_VALUE){
+        PROCESSENTRY32W pe={sizeof pe};
+        if(Process32FirstW(sn,&pe)) do for(int i=0;i<NA;i++){
+            const wchar_t *b=wcsrchr(ap[i].path,L'\\');
+            if(b && !_wcsicmp(b+1,pe.szExeFile) && (found<0||i<found)) found=i;
+        } while(Process32NextW(sn,&pe));
+        CloseHandle(sn);
     }
+    if(found==apOn) return;
+    AppOff();
+    if(found>=0){ Snap(&apBase,&cf); Put(&cf,&ap[found]); cf.hold=1; apOn=found; Fix(); InterlockedExchange(&kbDirty,cf.kbUse); chgDirty=1; Apply(); }
+    hasUndo=0;
+}
+static int FileDlg(HWND w,int save,wchar_t *fn,const wchar_t *filter,const wchar_t *ext){
+    HMODULE m=LoadLibrary(L"comdlg32.dll"); if(!m) return 0;
+    BOOL (WINAPI *f)(OPENFILENAMEW*)=(void*)GetProcAddress(m,save?"GetSaveFileNameW":"GetOpenFileNameW");
+    OPENFILENAMEW o={sizeof o}; o.hwndOwner=w; o.lpstrFilter=filter; o.lpstrFile=fn; o.nMaxFile=MAX_PATH; o.lpstrDefExt=ext;
+    o.Flags=save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST;
+    int ok=f&&f(&o); FreeLibrary(m); return ok;
+}
+typedef struct { DWORD magic; Cfg c; wchar_t app[20][MAX_PATH]; AP ap[NA]; } Backup;
+static void Transfer(HWND w,int save){
+    wchar_t fn[MAX_PATH]=L""; static Backup b;
+    if(!FileDlg(w,save,fn,L"FX Control (*.fxc)\0*.fxc\0",L"fxc")) return;
+    HANDLE f=CreateFileW(fn,save?GENERIC_WRITE:GENERIC_READ,FILE_SHARE_READ,0,save?CREATE_ALWAYS:OPEN_EXISTING,0,0);
+    DWORD n=0; if(f==INVALID_HANDLE_VALUE){ failed=1; return; }
+    if(save){
+        b.magic=0x31435846; b.c=cf; if(apOn>=0) Put(&b.c,&apBase);
+        memcpy(b.app,appPath,sizeof appPath); memcpy(b.ap,ap,sizeof ap);
+        if(!WriteFile(f,&b,sizeof b,&n,0)||n!=sizeof b) failed=1;
+    } else if(ReadFile(f,&b,sizeof b,&n,0) && n==sizeof b && b.magic==0x31435846 && b.c.ver==def.ver){
+        AppOff(); b.c.autorun=cf.autorun; cf=b.c;
+        memcpy(appPath,b.app,sizeof appPath); memcpy(ap,b.ap,sizeof ap);
+        for(int i=0;i<20;i++) appPath[i][MAX_PATH-1]=0;
+        for(int i=0;i<NA;i++) ap[i].path[MAX_PATH-1]=0;
+        ApplyAll(w);
+    } else failed=1;
+    CloseHandle(f);
+}
+static void PaintNew(HDC h){
+    Box(h,20,90,720,264,20,CARD); Text(h,L_(L"Uygulama profilleri",L"App profiles"),36,98,400,26,14,1,ACC,DT_LEFT);
+    for(int i=0;i<NA;i++){ int y=130+i*46, used=ap[i].path[0]!=0; const wchar_t *b=wcsrchr(ap[i].path,L'\\');
+        Box(h,36,y,360,34,12,apOn==i?ACC:LINE);
+        Text(h,used&&b?b+1:L_(L"+ Program seç",L"+ Choose program"),48,y,336,34,13,1,apOn==i?RGB(13,15,21):TXT,DT_CENTER);
+        if(used){ Box(h,408,y,204,34,12,LINE); Text(h,L_(L"Güncel ayarı al",L"Capture current"),408,y,204,34,13,1,TXT,DT_CENTER);
+            Box(h,624,y,100,34,12,LINE); Text(h,L_(L"Sil",L"Remove"),624,y,100,34,13,1,TXT,DT_CENTER); } }
+    Text(h,L_(L"Fan, eğri, performans modu ve klavye efekti kaydedilir",L"Saves fan, curve, performance mode and keyboard effect"),36,318,688,26,12,0,DIM,DT_CENTER);
+    const wchar_t *lb[]={L_(L"Fan yavaşlama gecikmesi",L"Fan slow-down delay"),L_(L"Sıcaklık uyarısı",L"Temperature alert"),L_(L"Tepsi simgesinde sıcaklık",L"Temperature in tray icon")};
+    Box(h,20,368,720,164,20,CARD);
+    for(int i=0;i<3;i++){ int y=382+i*48; wchar_t v[16];
+        if(i==0) swprintf(v,16,L"%d°C",cf.hyst);
+        else if(i==1 && cf.alert) swprintf(v,16,L"%d°C",cf.alert);
+        else wcscpy(v,i==2&&cf.trayTemp?L_(L"Açık",L"On"):L_(L"Kapalı",L"Off"));
+        Text(h,lb[i],36,y,400,34,15,0,TXT,DT_LEFT); Box(h,604,y,120,34,12,LINE); Text(h,v,604,y,120,34,13,1,TXT,DT_CENTER); }
+    for(int i=0;i<2;i++){ int x=20+i*366; Box(h,x,548,354,40,14,CARD);
+        Text(h,i?L_(L"Ayarları içe aktar",L"Import settings"):L_(L"Ayarları dışa aktar",L"Export settings"),x,548,354,40,14,1,TXT,DT_CENTER); }
+    if(failed) Text(h,L_(L"İşlem başarısız oldu",L"The operation failed"),20,600,720,24,14,0,ACC,DT_CENTER);
+}
+static void NewClick(HWND w,int x,int y){
+    for(int i=0;i<NA;i++){ int t=130+i*46; if(y<t||y>=t+34) continue;
+        if(x>=36&&x<396){ wchar_t fn[MAX_PATH]=L""; if(!FileDlg(w,0,fn,L"Program (*.exe)\0*.exe\0",L"exe")) return;
+            AppOff(); wcscpy(ap[i].path,fn); Snap(&ap[i],&cf); }
+        else if(ap[i].path[0]&&x>=408&&x<612){ Snap(&ap[i],&cf); if(apOn==i) apOn=-1; }
+        else if(ap[i].path[0]&&x>=624&&x<724){ AppOff(); memset(&ap[i],0,sizeof ap[i]); }
+        else return;
+        Cfg_(1); return; }
+    if(x>=604&&x<724&&y>=382&&y<416) cf.hyst=(cf.hyst+1)%11;
+    else if(x>=604&&x<724&&y>=430&&y<464) cf.alert=!cf.alert?75:cf.alert>=95?0:cf.alert+5;
+    else if(x>=604&&x<724&&y>=478&&y<512) cf.trayTemp=!cf.trayTemp;
+    else { if(y>=548&&y<588&&x>=20&&x<740) Transfer(w,x<386); return; }
+    Cfg_(1); Apply();
+}
+static void PageReset(HWND w){
+    #define DEF_(f) cf.f=def.f
+    #define DEFA(f) memcpy(cf.f,def.f,sizeof cf.f)
+    failed=0;
+    if(page==0){ DEF_(mode); DEFA(man); DEFA(curve); DEFA(ct); DEFA(prof); DEF_(stop); DEF_(start); DEF_(cut); DEF_(back);
+        DEF_(ramp); DEF_(safe); DEF_(target); DEF_(solo); DEF_(hold); tab=saving=fault=0; boostEnd=0; }
+    else if(page==1){ DEF_(br); DEF_(fx); DEFA(rgb); DEF_(spd); DEFA(tc); DEF_(tw); DEF_(th); DEF_(pulse); DEF_(audioMode); DEF_(scrDim);
+        DEF_(kbAwake); DEF_(kbSleep); DEF_(kbBoot); DEF_(camLR); DEF_(camUD); DEF_(cam); CamToggle(w,cf.cam); zone=0; }
+    else if(page==3){ DEFA(opt); DEF_(ns); DEF_(ne); DEF_(perf); DEF_(hold); boostEnd=0; chgDirty=1; ShowWindow(ovl,SW_HIDE); }
+    else if(page==6){ DEF_(acAuto); DEF_(acp); DEF_(dcp); }
+    else if(page==7&&extTab==1){ DEFA(fnBind); DEFA(fnBindEx); DEFA(fnBindEx2); memset(appPath,0,sizeof appPath); }
+    else if(page==7&&extTab==2){ DEF_(hyst); DEF_(alert); DEF_(trayTemp); AppOff(); memset(ap,0,sizeof ap); }
+    else if(page==7){
+        /* yalnızca daha önce değiştirilen Windows güç ayarları geri alınır */
+        if(cf.aspm) PowerSet(L"ac",L"SUB_PCIEXPRESS ASPM",1);
+        if(cf.net){ const wchar_t *g=L"SUB_NONE f15576e8-98b7-4186-b944-eafa664402d9"; PowerSet(L"ac",g,1); PowerSet(L"dc",g,1); }
+        if(cf.clam) PowerSet(L"ac",L"SUB_BUTTONS LIDACTION",1);
+        if(cf.hib) PowerSet(L"dc",L"SUB_SLEEP HIBERNATEIDLE",180*60);
+        if(cf.uma&&umaSup>=0){ DWORD v=0; if(!Devs(0x00100080,(BYTE*)&v,4)) failed=1; }
+        cf.aspm=cf.net=cf.clam=cf.hib=cf.uma=0;
+        cf.chg=100; chgDirty=1; DEF_(pulse); InterlockedExchange(&kbDirty,1);
+        DEF_(top); DEF_(scr); DEF_(kbAc); DEF_(kbDc); SetWindowPos(w,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE); }
+    #undef DEF_
+    #undef DEFA
+    Changed();
+}
+static void Click0(HWND w,int x,int y);
+static void Click(HWND w,int x,int y){
+    if(page!=2&&x>=UndoX()&&x<UndoX()+110&&y>=18&&y<46&&CanUndo()){
+        rsArm=0; cf=undoC; memcpy(appPath,undoApp,sizeof appPath); memcpy(ap,undoAp,sizeof ap); hasUndo=0; ApplyAll(w); return; }
+    static Cfg b; static wchar_t ba[20][MAX_PATH]; static AP bp[NA];
+    b=cf; memcpy(ba,appPath,sizeof ba); memcpy(bp,ap,sizeof bp);
+    int pg=page, et=extTab;
+    Click0(w,x,y);
+    if(pg==2){ hasUndo=0; return; }
+    if(drag>=0||memcmp(&b,&cf,sizeof cf)||memcmp(ba,appPath,sizeof ba)||memcmp(bp,ap,sizeof bp)){
+        undoC=b; memcpy(undoApp,ba,sizeof ba); memcpy(undoAp,bp,sizeof bp); hasUndo=1; undoPage=pg; undoTab=et; }
+}
+static void Click0(HWND w,int x,int y){
+    { int was=rsArm; rsArm=0;
+      if(page!=2&&page!=4&&page!=5&&x>=630&&x<740&&y>=18&&y<46){ armed=0; if(was) PageReset(w); else rsArm=1; return; } }
     if(x<0){ static const int V[]={4,0,1,5,6,3,2,7}; if(y>=70&&y<454){ page=V[(y-70)/48]; armed=saving=failed=0; if(page==6){ Bright(0); if(!wifiN) Wifi(-1); } } return; }
     if(page==6){ CtlClick(x,y); return; }
     if(page==7){ ExtClick(w,x,y); return; }
@@ -1516,9 +1741,10 @@ static void Click(HWND w,int x,int y){
         if(eco<0&&y>=506&&y<642&&x>=20&&x<740){ cf.perf=Clamp((x-20)/182,0,3); chgDirty=1; Cfg_(1); Apply(); }
         else if(eco>=0&&y>=494&&y<575&&x>=20&&x<740){ cf.perf=(x-20)/180; chgDirty=1; Cfg_(1); Apply(); }
         return; }
-    if(page==5){ if(x>=20&&x<740&&y>=64&&y<460){ cf.gv=(y-64)/132*3+(x-20)/244; Visual(); Cfg_(1); } return; }
+    if(page==5){ if(x>=20&&x<740&&y>=64&&y<673){ cf.gv=(y-64)/207*3+(x-20)/244; Visual(); Cfg_(1); } return; }
     if(page){ if(KbClick(x,y)) Changed(); else if(drag>=0){ SetCapture(w); Drag(x,y); } return; }
-    if(y>=226&&y<270&&x>=24&&x<738) { cf.mode=Clamp((x-24)/102,0,6); cf.hold=1; fault=0; }
+    if(y>=18&&y<46&&x>=400&&x<620&&(cf.mode==M_AUTO||cf.mode==M_OFF||cf.mode==M_CURVE)) cf.solo=!cf.solo;
+    else if(y>=226&&y<270&&x>=24&&x<738) { cf.mode=Clamp((x-24)/102,0,6); cf.hold=1; fault=0; }
     else if(y>=610&&y<650&&x>=20&&x<374) cf.safe=!cf.safe;
     else if(y>=610&&y<650&&x>=386&&x<740) cf.ramp=(cf.ramp+1)%3;
     else if(y>=506&&y<602){
@@ -1545,6 +1771,25 @@ static void Click(HWND w,int x,int y){
     else Changed();
 }
 static NOTIFYICONDATA ni; static HICON appIcon;
+static void TrayTemp(void){
+    static HICON base, cur; static int shown=-1;
+    if(!base) base=ni.hIcon;
+    int t=cf.trayTemp?(temp[0]>temp[1]?temp[0]:temp[1]):-1;
+    if(t==shown) return;
+    shown=t; HICON old=cur; cur=0;
+    if(t>=0){
+        HDC sd=GetDC(0), dc=CreateCompatibleDC(sd); HBITMAP col=CreateCompatibleBitmap(sd,32,32), msk=CreateBitmap(32,32,1,1,0);
+        HFONT fo=CreateFontW(-26,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Segoe UI");
+        HGDIOBJ ob=SelectObject(dc,msk); PatBlt(dc,0,0,32,32,BLACKNESS);
+        SelectObject(dc,col); PatBlt(dc,0,0,32,32,BLACKNESS);
+        HGDIOBJ of=SelectObject(dc,fo); SetBkMode(dc,TRANSPARENT); SetTextColor(dc,t>=80?RGB(255,90,90):RGB(255,255,255));
+        wchar_t s[8]; swprintf(s,8,L"%d",t); RECT r={0,0,32,32}; DrawTextW(dc,s,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        SelectObject(dc,of); SelectObject(dc,ob);
+        ICONINFO ii={TRUE,0,0,msk,col}; cur=CreateIconIndirect(&ii);
+        DeleteObject(fo); DeleteObject(col); DeleteObject(msk); DeleteDC(dc); ReleaseDC(0,sd);
+    }
+    ni.hIcon=cur?cur:base; if(old) DestroyIcon(old);
+}
 static void TrayMenu(HWND w){
     const wchar_t *mn[]={L_(L"Otomatik",L"Auto"),L_(L"Kapalı",L"Off"),L_(L"Eğri",L"Curve"),L_(L"Manuel",L"Manual"),L_(L"Akıllı",L"Smart"),L_(L"Hedef °C",L"Target °C"),L_(L"Maksimum",L"Max")};
     HMENU m=CreatePopupMenu(), fan=CreatePopupMenu(), op=CreatePopupMenu();
@@ -1562,13 +1807,85 @@ static void TrayMenu(HWND w){
     else if(c>=100){ if(c<200){ cf.mode=c-100; cf.hold=1; fault=0; } else { cf.perf=c-200; chgDirty=1; }
         Cfg_(1); Apply(); InvalidateRect(w,0,0); }
 }
+#define DW 440
+#define DH 254
+static void CloseDone(HWND d,int act){
+    HWND w=GetWindow(d,GW_OWNER);
+    if(act<2&&closeChk){ cf.closeAct=act+1; Cfg_(1); }
+    DestroyWindow(d);
+    if(act==0) ShowWindow(w,SW_HIDE); else if(act==1) DestroyWindow(w); else { ShowWindow(w,SW_SHOW); SetForegroundWindow(w); }
+}
+static void ClosePaint(HDC h){
+    const wchar_t *bn[]={L_(L"Arka Planda Tut",L"Minimize to Tray"),L_(L"Uygulamayı Kapat",L"Exit App"),L_(L"İptal",L"Cancel")};
+    Box(h,-2,-2,DW+4,DH+4,0,CARD);
+    Logo(h,(DW-56)/2,28,56);
+    Text(h,L_(L"Arka planda çalışsın mı?",L"Keep running in background?"),24,98,DW-48,28,19,1,TXT,DT_CENTER);
+    Icon(h,L"\xE8BB",DW-40,8,32,28,10,mx>=DW-40&&my<36?RED:DIM);
+    Box(h,24,194,392,36,12,closeChk?Mix(CARD,ACC,.17):Mix(CARD,LINE,.6));
+    Box(h,176,203,18,18,6,closeChk?ACC:Mix(LINE,DIM,.35));
+    if(closeChk) Text(h,L"✓",176,202,18,18,12,1,RGB(13,15,21),DT_CENTER);
+    Text(h,L_(L"Seçimi koru",L"Remember"),202,198,120,28,13,0,closeChk?TXT:DIM,DT_LEFT);
+    for(int i=0;i<3;i++){ int x=24+i*134, hov=mx>=x&&mx<x+124&&my>=144&&my<184;
+        if(closeSel==i) Box(h,x-2,142,128,44,14,i==1?RED:TXT);
+        Box(h,x,144,124,40,12,i==0?ACC:i==1?Mix(CARD,RED,hov?.55:.28):hov?Mix(LINE,ACC,.3):LINE);
+        Text(h,bn[i],x,144,124,40,13,1,i==0?RGB(13,15,21):TXT,DT_CENTER); }
+}
+static LRESULT CALLBACK CloseProc(HWND d,UINT m,WPARAM wp,LPARAM lp){
+    static int hx=-999, hy=-999;
+    int x=(int)(GET_X_LPARAM(lp)/sc), y=(int)(GET_Y_LPARAM(lp)/sc);
+    switch(m){
+    case WM_MOUSEMOVE: { TRACKMOUSEEVENT te={sizeof te,TME_LEAVE,d,0}; TrackMouseEvent(&te); }
+        hx=x; hy=y; InvalidateRect(d,0,0); return 0;
+    case WM_MOUSELEAVE: hx=hy=-999; InvalidateRect(d,0,0); return 0;
+    case WM_LBUTTONDOWN:
+        if(x>=DW-40&&y<36){ CloseDone(d,2); return 0; }
+        if(x>=24&&x<416&&y>=194&&y<230){ closeChk=!closeChk; InvalidateRect(d,0,0); return 0; }
+        if(y>=144&&y<184) for(int i=0;i<3;i++) if(x>=24+i*134&&x<148+i*134){ CloseDone(d,i); return 0; }
+        ReleaseCapture(); SendMessage(d,WM_NCLBUTTONDOWN,HTCAPTION,0); return 0;
+    case WM_KEYDOWN:
+        if(wp==VK_ESCAPE) CloseDone(d,2);
+        else if(wp==VK_RETURN) CloseDone(d,closeSel);
+        else { if(wp==VK_SPACE) closeChk=!closeChk;
+            else if(wp==VK_TAB||wp==VK_RIGHT) closeSel=(closeSel+1)%3;
+            else if(wp==VK_LEFT) closeSel=(closeSel+2)%3;
+            InvalidateRect(d,0,0); }
+        return 0;
+    case WM_CLOSE: CloseDone(d,2); return 0;
+    case WM_DESTROY: closeWin=0; hx=hy=-999; return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC h=BeginPaint(d,&ps); RECT r; GetClientRect(d,&r);
+        HDC mem=CreateCompatibleDC(h); HBITMAP b=CreateCompatibleBitmap(h,r.right,r.bottom); HGDIOBJ ob=SelectObject(mem,b);
+        SetBkMode(mem,TRANSPARENT); SetGraphicsMode(mem,GM_ADVANCED);
+        XFORM t={sc,0,0,sc,0,0}; SetWorldTransform(mem,&t);
+        mx=hx; my=hy; ClosePaint(mem); mx=my=-999;
+        XFORM one={1,0,0,1,0,0}; SetWorldTransform(mem,&one);
+        BitBlt(h,0,0,r.right,r.bottom,mem,0,0,SRCCOPY);
+        SelectObject(mem,ob); DeleteObject(b); DeleteDC(mem); EndPaint(d,&ps); return 0; }
+    }
+    return DefWindowProc(d,m,wp,lp);
+}
+static void CloseAsk(HWND w){
+    static int reg;
+    if(closeWin){ SetForegroundWindow(closeWin); return; }
+    if(!reg){ WNDCLASS c={0}; c.style=CS_DROPSHADOW; c.lpfnWndProc=CloseProc; c.hInstance=GetModuleHandle(0);
+        c.hCursor=LoadCursor(0,IDC_ARROW); c.hIcon=appIcon; c.lpszClassName=L"FXClose"; RegisterClass(&c); reg=1; }
+    if(IsIconic(w)) ShowWindow(w,SW_RESTORE);
+    RECT r; GetWindowRect(w,&r); int cw=(int)(DW*sc), ch=(int)(DH*sc);
+    closeSel=closeChk=0;
+    closeWin=CreateWindowEx(WS_EX_APPWINDOW|(cf.top?WS_EX_TOPMOST:0),L"FXClose",L"FX Control",WS_POPUP,(r.left+r.right-cw)/2,(r.top+r.bottom-ch)/2,cw,ch,w,0,GetModuleHandle(0),0);
+    if(!closeWin) return;
+    DWORD round=2; COLORREF edge=Mix(CARD,ACC,.55); /* Windows 11: yuvarlak köşe ve vurgu çerçevesi */
+    DwmSetWindowAttribute(closeWin,33,&round,sizeof round); DwmSetWindowAttribute(closeWin,34,&edge,sizeof edge);
+    ShowWindow(w,SW_HIDE); ShowWindow(closeWin,SW_SHOW); SetForegroundWindow(closeWin);
+}
 static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM wp,LPARAM lp){
     int x=(int)(GET_X_LPARAM(lp)/sc)-170, y=(int)(GET_Y_LPARAM(lp)/sc);
     if(tbMsg&&m==tbMsg){ Shell_NotifyIcon(NIM_ADD,&ni); }
     switch(m){
     case WM_APP: {
-        static int was=0;
-        Sample();
+        static int was=0; static ULONGLONG over; static int warned;
+        Sample(); AppTick();
         { static int last=-1; SYSTEM_POWER_STATUS ps={0}; GetSystemPowerStatus(&ps);
           if(!cf.acAuto) last=-1;
           else if(ps.ACLineStatus<2&&ps.ACLineStatus!=last){ last=ps.ACLineStatus; cf.perf=last?cf.acp:cf.dcp; chgDirty=1; Cfg_(1); Apply(); } }
@@ -1580,8 +1897,13 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM wp,LPARAM lp){
             swprintf(ni.szTip,64,L"FX Control  CPU %d°  GPU %d°",temp[0],temp[1]);
             if(hot && !was){ ni.uFlags|=NIF_INFO; wcscpy(ni.szInfoTitle,L"FX Control");
                 wcscpy(ni.szInfo,L_(L"Aşırı ısınma: kontrol BIOS'a geçti",L"Overheating: BIOS took control")); }
+            int mt=temp[0]>temp[1]?temp[0]:temp[1];
+            if(!cf.alert||mt<cf.alert){ over=0; if(mt<cf.alert-5||!cf.alert) warned=0; }
+            else if(!over) over=GetTickCount64();
+            if(over&&!warned&&GetTickCount64()-over>10000){ warned=1; ni.uFlags|=NIF_INFO; wcscpy(ni.szInfoTitle,L"FX Control");
+                swprintf(ni.szInfo,200,L_(L"Sıcaklık %d°C’ye ulaştı",L"Temperature reached %d°C"),mt); }
+            TrayTemp();
             Shell_NotifyIcon(NIM_MODIFY,&ni);
-            
         }
         was=hot; InvalidateRect(w,0,0); return 0; }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: Click(w,x,y); InvalidateRect(w,0,0); UpdateWindow(w); return 0;
@@ -1592,20 +1914,17 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM wp,LPARAM lp){
     case WM_MOUSELEAVE: mx=my=-999; InvalidateRect(w,0,0); return 0;
     case WM_MOUSEMOVE:
         { TRACKMOUSEEVENT te={sizeof te,TME_LEAVE,w,0}; TrackMouseEvent(&te); }
-        if(x<0||mx<0){ mx=x; my=y; InvalidateRect(w,0,0); } else { mx=x; my=y; } if(drag>=0){ Drag(x,y); InvalidateRect(w,0,0); } return 0;
-    case WM_LBUTTONUP: if(drag>=0) ReleaseCapture(); return 0;
+        if(x<0||mx<0){ mx=x; my=y; InvalidateRect(w,0,0); } else { mx=x; my=y; } if(drag>=0) Drag(x,y); InvalidateRect(w,0,0); return 0;
+    case WM_LBUTTONUP: if(drag>=0) ReleaseCapture(); InvalidateRect(w,0,0); return 0;
     case WM_CAPTURECHANGED: if(drag>=0){ drag=-1; Changed(); } return 0;
     case WM_POWERBROADCAST:
         if(wp==PBT_APMSUSPEND){ asleep=1; EcAuto(); }
         if(wp==PBT_APMRESUMEAUTOMATIC){ asleep=0; chgDirty=1; if(cf.kbUse) InterlockedExchange(&kbDirty,1); Apply(); }
         return TRUE;
-    case WM_SYSCOMMAND:
-        if((wp&0xFFF0)==SC_MINIMIZE){ ShowWindow(w,SW_HIDE); return 0; }
-        break;
     case WM_CLOSE: {
         if(cf.closeAct==1){ ShowWindow(w,SW_HIDE); return 0; }
         if(cf.closeAct==2){ DestroyWindow(w); return 0; }
-        closeDlg=1; closeChk=0; InvalidateRect(w,0,0); return 0;
+        CloseAsk(w); return 0;
     }
     case WM_HOTKEY: cf.mode=(cf.mode+1)%7; cf.hold=1; fault=0; Cfg_(1); Apply(); InvalidateRect(w,0,0); return 0;
     case WM_APP+2: RunFnAction(w,(int)lp,(int)wp); return 0;
@@ -1636,7 +1955,8 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_APP+1:
-        if(lp==WM_LBUTTONUP){ ShowWindow(w,SW_SHOW); ShowWindow(w,SW_RESTORE); SetForegroundWindow(w); }
+        if(lp==WM_LBUTTONUP&&closeWin) SetForegroundWindow(closeWin);
+        else if(lp==WM_LBUTTONUP){ ShowWindow(w,SW_SHOW); ShowWindow(w,SW_RESTORE); SetForegroundWindow(w); }
         else if(lp==WM_RBUTTONUP) TrayMenu(w);
         return 0;
     case WM_ERASEBKGND: return 1;
@@ -1662,7 +1982,7 @@ static LRESULT CALLBACK KbHook(int code,WPARAM wp,LPARAM lp){
     if(code==HC_ACTION&&(wp==WM_KEYDOWN||wp==WM_SYSKEYDOWN)){
         KBDLLHOOKSTRUCT *k=(KBDLLHOOKSTRUCT*)lp;
         if(!(k->flags&LLKHF_INJECTED)){
-            int idx=-1, ca=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_MENU)&0x8000);
+            int idx=-1, ca=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_LMENU)&0x8000)&&!(GetAsyncKeyState(VK_RMENU)&0x8000);
             if(ca&&k->vkCode=='1') idx=17;
             else if(ca&&k->vkCode=='2') idx=18;
             else if(ca&&k->vkCode=='3') idx=19;
@@ -1692,7 +2012,7 @@ static int Ui(HINSTANCE hi){
     HDC d=GetDC(0); sc=GetDeviceCaps(d,LOGPIXELSX)/96.0f; ReleaseDC(0,d);
     RECT wa; SystemParametersInfo(SPI_GETWORKAREA,0,&wa,0);
     float fit=(wa.bottom-wa.top)/740.0f; if(sc>fit) sc=fit; /* küçük ekrana sığdır */
-    Cfg_(0); eco=Dsts(0x00090020); kbDirty=cf.kbUse; chgDirty=1; wake=CreateEvent(0,FALSE,FALSE,0);
+    Cfg_(0); LoadAp(); eco=Dsts(0x00090020); kbDirty=cf.kbUse; chgDirty=1; wake=CreateEvent(0,FALSE,FALSE,0);
     WNDCLASS c={0}; c.style=CS_DBLCLKS; c.lpfnWndProc=Proc; c.hInstance=hi; c.lpszClassName=L"FX506Fan";
     c.hCursor=LoadCursor(0,IDC_ARROW); appIcon=LoadIcon(hi,MAKEINTRESOURCE(1)); if(!appIcon) appIcon=LoadIcon(0,IDI_APPLICATION); c.hIcon=appIcon; RegisterClass(&c);
     DWORD st=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX; RECT r={0,0,(int)(930*sc),(int)(690*sc)};
